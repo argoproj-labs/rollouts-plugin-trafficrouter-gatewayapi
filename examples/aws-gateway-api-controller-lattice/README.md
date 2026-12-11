@@ -271,7 +271,6 @@ spec:
         plugins:
           argoproj-labs/gatewayAPI:
             httpRoute: argo-rollouts-http-route # our created httproute
-            namespace: default # namespace where this rollout resides
       steps:
         - setWeight: 20
         - pause: {}
@@ -407,10 +406,10 @@ kubectl delete -f stable.yml -f canary.yml
 kubectl delete -f gateway.yml
 ```
 
-The controller deletes unused target groups in the background. Before you go on, repeat this command until it prints nothing:
+The controller deletes the target groups of this guide in the background. Before you go on, repeat this command until it prints nothing:
 
 ```shell
-aws vpc-lattice list-target-groups --vpc-identifier $VPC_ID --query 'items[].name' --output text
+aws vpc-lattice list-target-groups --vpc-identifier $VPC_ID --query "items[?contains(name, 'argo-rollouts')].name" --output text
 ```
 
 Then remove the service network, which the controller does not delete. Start with its association to the VPC:
@@ -423,7 +422,7 @@ aws vpc-lattice delete-service-network-vpc-association --service-network-vpc-ass
 Repeat this command until it prints nothing, which takes about a minute:
 
 ```shell
-aws vpc-lattice list-service-network-vpc-associations --vpc-identifier $VPC_ID --query 'items[].status' --output text
+aws vpc-lattice list-service-network-vpc-associations --vpc-identifier $VPC_ID --query "items[?id=='$ASSOCIATION_ID'].status" --output text
 ```
 
 Then delete the service network itself:
