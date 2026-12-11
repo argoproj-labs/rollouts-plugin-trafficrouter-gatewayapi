@@ -1,0 +1,10 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: lattice-gateway # must match the VPC Lattice service network name
+spec:
+  gatewayClassName: amazon-vpc-lattice
+  listeners:
+    - protocol: HTTP
+      name: http
+      port: 80
