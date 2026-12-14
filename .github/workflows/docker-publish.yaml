@@ -27,11 +27,12 @@ env:
   # github.repository as <account>/<repo>
   IMAGE_NAME: ${{ github.repository }}
 
-# Runs that would publish the same tag (a tag push, a manual run on that tag,
-# or a branch with the same name) wait for each other instead of racing past
-# the overwrite check below.
+# Runs that can publish (tag pushes and manual runs) share one group, so two
+# of them can't both pass the overwrite check below and push the same tag,
+# even when their refs differ (v1.2.3+build.1 and v1.2.3-build.1 publish the
+# same image tag). PR builds don't push and keep a group per ref.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
   cancel-in-progress: false
 
 jobs:
@@ -87,16 +88,14 @@ jobs:
       # v1.2.3-build.1), and applies to any run that publishes a version,
       # including manual runs on a branch named like one. Only "not found"
       # lets the build continue; any other error (auth, network) stops it.
-      # If the image exists but this workflow never signed it for this tag
-      # (the push worked and signing failed), a rerun on the tag signs the
-      # existing digest instead of rebuilding it.
+      # If a push worked but signing failed, delete that package version in
+      # GitHub and rerun, so the image is rebuilt and signed by this workflow.
       - name: Refuse to overwrite a published version
         id: preflight
         if: github.event_name != 'pull_request'
         env:
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           VERSION: ${{ steps.meta.outputs.version }}
-          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/docker-publish.yaml@${{ github.ref }}
         run: |
           if ! [[ "${VERSION}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+ ]]; then
             echo "${VERSION} is not a version tag; it may be updated."
@@ -111,14 +110,6 @@ jobs:
             exit 1
           fi
           digest=$(jq -r .digest <<< "${out}")
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]] && ! cosign verify "${IMAGE}@${digest}" \
-              --certificate-identity "${IDENTITY}" \
-              --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null 2>&1; then
-            echo "${IMAGE}:${VERSION} exists but is not signed for ${GITHUB_REF}. Signing ${digest} without rebuilding."
-            echo "sign_only=true" >> "${GITHUB_OUTPUT}"
-            echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
-            exit 0
-          fi
           echo "::error::${IMAGE}:${VERSION} already exists (${digest}). Refusing to overwrite a published image."
           exit 1
 
@@ -126,7 +117,6 @@ jobs:
       # https://github.com/docker/build-push-action
       - name: Build and push Docker image
         id: build-and-push
-        if: steps.preflight.outputs.sign_only != 'true'
         uses: docker/build-push-action@0565240e2d4ab88bba5387d719585280857ece09 # v5.0.0
         with:
           context: .
@@ -143,7 +133,7 @@ jobs:
       # transparency data even for private images, pass --force to cosign below.
       # https://github.com/sigstore/cosign
       - name: Sign the published Docker image
-        if: ${{ github.event_name != 'pull_request' && steps.preflight.outputs.sign_only != 'true' }}
+        if: ${{ github.event_name != 'pull_request' }}
         env:
           # https://docs.github.com/en/actions/security-guides/security-hardening-for-github-actions#using-an-intermediate-environment-variable
           TAGS: ${{ steps.meta.outputs.tags }}
@@ -151,12 +141,3 @@ jobs:
         # This step uses the identity token to provision an ephemeral certificate
         # against the sigstore community Fulcio instance.
         run: echo "${TAGS}" | xargs -I {} cosign sign --yes {}@${DIGEST}
-
-      # Recovery path: the image was pushed by an earlier run whose signing
-      # step failed. Sign the existing digest; nothing is rebuilt or pushed.
-      - name: Sign the existing image digest
-        if: ${{ steps.preflight.outputs.sign_only == 'true' }}
-        env:
-          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          DIGEST: ${{ steps.preflight.outputs.digest }}
-        run: cosign sign --yes "${IMAGE}@${DIGEST}"
