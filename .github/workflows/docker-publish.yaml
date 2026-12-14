@@ -67,6 +67,24 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # GitHub packages have no immutable tags, so refuse to publish over an
+      # image that already exists for this release tag. Only "not found" lets
+      # the build continue; any other error (auth, network) stops it.
+      - name: Refuse to overwrite an existing image tag
+        if: github.ref_type == 'tag'
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if out=$(docker buildx imagetools inspect "${IMAGE}:${TAG}" 2>&1); then
+            echo "::error::${IMAGE}:${TAG} already exists. Refusing to overwrite a published image."
+            exit 1
+          elif ! grep -q "not found" <<< "${out}"; then
+            echo "::error::Could not check whether ${IMAGE}:${TAG} exists."
+            echo "${out}"
+            exit 1
+          fi
+
       # Extract metadata (tags, labels) for Docker
       # https://github.com/docker/metadata-action
       - name: Extract Docker metadata
