@@ -71,7 +71,7 @@ controller:
         mountPath: /plugins
 ```        
 
-Replace `<version>` with one of the tags from the [Releases page](https://github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi/releases). The image tags match the release tags, including the `v` prefix.
+Replace `<version>` with one of the tags from the [Releases page](https://github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi/releases). The image tags match the release tags, including the `v` prefix, and are available from `v0.4.1` onwards.
 We publish [container images](https://github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi/pkgs/container/rollouts-plugin-trafficrouter-gatewayapi) for both ARM and x86.
 
 For more installation options see the [Plugin documentation](https://argoproj.github.io/argo-rollouts/features/traffic-management/plugins/) at the main Argo Rollouts site.
