@@ -27,6 +27,13 @@ env:
   # github.repository as <account>/<repo>
   IMAGE_NAME: ${{ github.repository }}
 
+# Runs that can publish (tag pushes and manual runs) share one group, so two
+# of them can't both pass the overwrite check below and push the same tag,
+# even when their refs differ (v1.2.3+build.1 and v1.2.3-build.1 publish the
+# same image tag). PR builds don't push and keep a group per ref.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -74,6 +81,37 @@ jobs:
         uses: docker/metadata-action@96383f45573cb7f253c731d3b3ab81c87ef81934 # v5.0.0
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+
+      # GitHub packages have no immutable tags, so refuse to publish over a
+      # version tag that already exists. The check uses the version the
+      # metadata step will publish (for example v1.2.3+build.1 becomes
+      # v1.2.3-build.1), and applies to any run that publishes a version,
+      # including manual runs on a branch named like one. Only "not found"
+      # lets the build continue; any other error (auth, network) stops it.
+      # If a push worked but signing failed, delete that package version in
+      # GitHub and rerun, so the image is rebuilt and signed by this workflow.
+      - name: Refuse to overwrite a published version
+        id: preflight
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          if ! [[ "${VERSION}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            echo "${VERSION} is not a version tag; it may be updated."
+            exit 0
+          fi
+          if ! out=$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest}}' 2>&1); then
+            if grep -q "not found" <<< "${out}"; then
+              exit 0
+            fi
+            echo "::error::Could not check whether ${IMAGE}:${VERSION} exists."
+            echo "${out}"
+            exit 1
+          fi
+          digest=$(jq -r .digest <<< "${out}")
+          echo "::error::${IMAGE}:${VERSION} already exists (${digest}). Refusing to overwrite a published image."
+          exit 1
 
       # Build and push Docker image with Buildx (don't push on PR)
       # https://github.com/docker/build-push-action

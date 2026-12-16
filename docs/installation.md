@@ -76,6 +76,41 @@ We publish [container images](https://github.com/argoproj-labs/rollouts-plugin-t
 
 For more installation options see the [Plugin documentation](https://argoproj.github.io/argo-rollouts/features/traffic-management/plugins/) at the main Argo Rollouts site.
 
+## Verifying the plugin
+
+Container images are signed with [cosign](https://github.com/sigstore/cosign) when they are published, using GitHub's OIDC identity for this repository's publish workflow. The publish workflow refuses to publish over a version tag that already exists, but GitHub packages have no immutable tags, so pin the digest you verified rather than relying on the tag.
+
+Get the digest of the version you want:
+
+```
+docker buildx imagetools inspect ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi:v0.18.0
+```
+
+Verify that the digest was signed by the publish workflow for that exact release tag:
+
+```
+cosign verify \
+  ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi@sha256:<digest> \
+  --certificate-identity https://github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi/.github/workflows/docker-publish.yaml@refs/tags/v0.18.0 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Change `v0.18.0` in the identity to the release you are installing. A digest signed for a different release fails this check.
+
+Then use the digest instead of the tag in the init container, so the image can't change under you:
+
+```yaml
+        image: ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi@sha256:<digest>
+```
+
+When you install the plugin over HTTP(S), add the binary's SHA-256 checksum to the plugin entry. Argo Rollouts checks the downloaded file against it. This needs Argo Rollouts v1.7.0 or later: earlier versions compute the checksum incorrectly ([argo-rollouts#3519](https://github.com/argoproj/argo-rollouts/issues/3519)), so a correct value is rejected and the plugin isn't installed.
+
+```yaml
+    - name: "argoproj-labs/gatewayAPI"
+      location: "https://github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi/releases/download/v0.18.0/gatewayapi-plugin-linux-amd64"
+      sha256: "<sha256 of the binary>"
+```
+
 ## Verifying the installation
 
 Restart the Argo Rollouts controller so that it detects the presence of the plugin.
