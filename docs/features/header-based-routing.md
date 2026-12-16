@@ -204,6 +204,9 @@ spec:
 With the `useHeaderRoutes` variable you can decide which routes
 will honor the custom headers.
 
+A `setHeaderRoute` step with only a `name` disables that header route. In the example above
+`header-route` is removed after the 80% step, while `header-route2` stays active until the rollout finishes.
+
 ## Using multiple rules in a single route
 
 !!! info

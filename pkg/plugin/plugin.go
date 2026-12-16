@@ -175,7 +175,7 @@ func (r *RpcPlugin) RemoveManagedRoutes(rollout *v1alpha1.Rollout) pluginTypes.R
 				return pluginTypes.RpcError{}
 			}
 			gatewayAPIConfig.HTTPRoute = route.Name
-			return r.removeHTTPManagedRoutes(rollout, gatewayAPIConfig)
+			return r.removeHTTPManagedRoutes(managedRouteNamesSet(rollout), gatewayAPIConfig)
 		})
 		if rpcError.HasError() {
 			return rpcError
@@ -188,7 +188,7 @@ func (r *RpcPlugin) RemoveManagedRoutes(rollout *v1alpha1.Rollout) pluginTypes.R
 				return pluginTypes.RpcError{}
 			}
 			gatewayAPIConfig.GRPCRoute = route.Name
-			return r.removeGRPCManagedRoutes(rollout, gatewayAPIConfig)
+			return r.removeGRPCManagedRoutes(managedRouteNamesSet(rollout), gatewayAPIConfig)
 		})
 		if rpcError.HasError() {
 			return rpcError

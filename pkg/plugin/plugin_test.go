@@ -1865,6 +1865,112 @@ func TestSetGRPCHeaderRouteTwoDistinctNamesAppendsBoth(t *testing.T) {
 	assert.Equal(t, "header-route-two", string(*updatedGRPC.Spec.Rules[2].Name))
 }
 
+// TestDisableHTTPHeaderRouteKeepsOtherManagedRoutes verifies that a setHeaderRoute step without
+// match removes every rule created for the named route and leaves the other managed routes alone.
+func TestDisableHTTPHeaderRouteKeepsOtherManagedRoutes(t *testing.T) {
+	httpRoute := mocks.CreateHTTPRouteWithLabels(mocks.HTTPRouteName, nil)
+	// A second weighted rule makes each header route produce two managed rules.
+	httpRoute.Spec.Rules = append(httpRoute.Spec.Rules, *httpRoute.Spec.Rules[0].DeepCopy())
+
+	rpcPluginImp := &RpcPlugin{
+		LogCtx:              utils.SetupLog("text"),
+		GatewayAPIClientset: gwFake.NewSimpleClientset(httpRoute),
+	}
+
+	rollout := newRollout(mocks.StableServiceName, mocks.CanaryServiceName, &GatewayAPITrafficRouting{
+		Namespace: mocks.RolloutNamespace,
+		HTTPRoute: mocks.HTTPRouteName,
+	})
+	rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes = []v1alpha1.MangedRoutes{
+		{Name: "header-route-one"},
+		{Name: "header-route-two"},
+	}
+
+	ruleNames := func() []string {
+		updated, err := rpcPluginImp.GatewayAPIClientset.GatewayV1().HTTPRoutes(mocks.RolloutNamespace).Get(context.Background(), mocks.HTTPRouteName, metav1.GetOptions{})
+		require.NoError(t, err)
+		names := []string{}
+		for _, rule := range updated.Spec.Rules {
+			if rule.Name != nil {
+				names = append(names, string(*rule.Name))
+			}
+		}
+		return names
+	}
+
+	for _, name := range []string{"header-route-one", "header-route-two"} {
+		err := rpcPluginImp.SetHeaderRoute(rollout, &v1alpha1.SetHeaderRoute{
+			Name: name,
+			Match: []v1alpha1.HeaderRoutingMatch{
+				{HeaderName: "X-Canary", HeaderValue: &v1alpha1.StringMatch{Exact: name}},
+			},
+		})
+		require.Empty(t, err.Error())
+	}
+	require.Equal(t, []string{"header-route-one", "header-route-one-1", "header-route-two", "header-route-two-1"}, ruleNames())
+
+	err := rpcPluginImp.SetHeaderRoute(rollout, &v1alpha1.SetHeaderRoute{Name: "header-route-one"})
+	require.Empty(t, err.Error())
+	assert.Equal(t, []string{"header-route-two", "header-route-two-1"}, ruleNames())
+
+	err = rpcPluginImp.RemoveManagedRoutes(rollout)
+	require.Empty(t, err.Error())
+	assert.Empty(t, ruleNames())
+}
+
+// TestDisableGRPCHeaderRouteKeepsOtherManagedRoutes verifies that a setHeaderRoute step without
+// match removes every rule created for the named route and leaves the other managed routes alone.
+func TestDisableGRPCHeaderRouteKeepsOtherManagedRoutes(t *testing.T) {
+	grpcRoute := mocks.CreateGRPCRouteWithLabels(mocks.GRPCRouteName, nil)
+	// A second weighted rule makes each header route produce two managed rules.
+	grpcRoute.Spec.Rules = append(grpcRoute.Spec.Rules, *grpcRoute.Spec.Rules[0].DeepCopy())
+
+	rpcPluginImp := &RpcPlugin{
+		LogCtx:              utils.SetupLog("text"),
+		GatewayAPIClientset: gwFake.NewSimpleClientset(grpcRoute),
+	}
+
+	rollout := newRollout(mocks.StableServiceName, mocks.CanaryServiceName, &GatewayAPITrafficRouting{
+		Namespace: mocks.RolloutNamespace,
+		GRPCRoute: mocks.GRPCRouteName,
+	})
+	rollout.Spec.Strategy.Canary.TrafficRouting.ManagedRoutes = []v1alpha1.MangedRoutes{
+		{Name: "header-route-one"},
+		{Name: "header-route-two"},
+	}
+
+	ruleNames := func() []string {
+		updated, err := rpcPluginImp.GatewayAPIClientset.GatewayV1().GRPCRoutes(mocks.RolloutNamespace).Get(context.Background(), mocks.GRPCRouteName, metav1.GetOptions{})
+		require.NoError(t, err)
+		names := []string{}
+		for _, rule := range updated.Spec.Rules {
+			if rule.Name != nil {
+				names = append(names, string(*rule.Name))
+			}
+		}
+		return names
+	}
+
+	for _, name := range []string{"header-route-one", "header-route-two"} {
+		err := rpcPluginImp.SetHeaderRoute(rollout, &v1alpha1.SetHeaderRoute{
+			Name: name,
+			Match: []v1alpha1.HeaderRoutingMatch{
+				{HeaderName: "X-Canary", HeaderValue: &v1alpha1.StringMatch{Exact: name}},
+			},
+		})
+		require.Empty(t, err.Error())
+	}
+	require.Equal(t, []string{"header-route-one", "header-route-one-1", "header-route-two", "header-route-two-1"}, ruleNames())
+
+	err := rpcPluginImp.SetHeaderRoute(rollout, &v1alpha1.SetHeaderRoute{Name: "header-route-one"})
+	require.Empty(t, err.Error())
+	assert.Equal(t, []string{"header-route-two", "header-route-two-1"}, ruleNames())
+
+	err = rpcPluginImp.RemoveManagedRoutes(rollout)
+	require.Empty(t, err.Error())
+	assert.Empty(t, ruleNames())
+}
+
 // TestSetHTTPHeaderRouteSameHeaderNameDifferentValueAppendsBoth reproduces issue #215:
 // two managed header routes that match on the *same* header name but different values
 // must coexist as distinct rules, not overwrite each other.
