@@ -53,7 +53,7 @@ Use the [Argo Rollouts Helm chart](https://argoproj.github.io/argo-helm/) and ch
 controller:
     initContainers:                                   
       - name: copy-gwapi-plugin
-        image: ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi:v0.5.0
+        image: ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi:<version>
         command: ["/bin/sh", "-c"]                    
         args:
           - cp /bin/rollouts-plugin-trafficrouter-gatewayapi /plugins
@@ -71,6 +71,7 @@ controller:
         mountPath: /plugins
 ```        
 
+Replace `<version>` with one of the tags from the [Releases page](https://github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi/releases). The image tags match the release tags, including the `v` prefix, and are available from `v0.4.1` onwards.
 We publish [container images](https://github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi/pkgs/container/rollouts-plugin-trafficrouter-gatewayapi) for both ARM and x86.
 
 For more installation options see the [Plugin documentation](https://argoproj.github.io/argo-rollouts/features/traffic-management/plugins/) at the main Argo Rollouts site.
