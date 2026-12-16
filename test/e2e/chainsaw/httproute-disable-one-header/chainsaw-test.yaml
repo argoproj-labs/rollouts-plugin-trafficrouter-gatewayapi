@@ -1,0 +1,84 @@
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: httproute-disable-one-header
+  labels:
+    route-type: http
+    test-scope: headers
+spec:
+  description: >
+    Verifies that a setHeaderRoute step without match disables only the route it names. The Rollout
+    creates canary-route1 and canary-route2, then disables canary-route1. canary-route2 must stay
+    on the HTTPRoute until the rollout completes.
+  namespace: default
+  concurrent: false
+
+  steps:
+    - name: create-resources
+      description: Create the Services, HTTPRoute and Rollout.
+      try:
+        - apply:
+            file: resources/services.yaml
+        - apply:
+            file: resources/httproute.yaml
+        - apply:
+            file: resources/rollout.yaml
+
+    - name: wait-for-initial-healthy
+      description: Wait for the initial rollout to reach Healthy before triggering a canary.
+      try:
+        - assert:
+            timeout: 5m
+            file: assertions/rollout-healthy.yaml
+
+    - name: assert-initial-state
+      description: The HTTPRoute has only its original rule and canary weight 0.
+      try:
+        - assert:
+            timeout: 30s
+            file: assertions/httproute-without-header-routes.yaml
+
+    - name: trigger-canary
+      description: Update the rollout image to start a canary.
+      try:
+        - patch:
+            resource:
+              apiVersion: argoproj.io/v1alpha1
+              kind: Rollout
+              metadata:
+                name: httproute-disable-one-header-rollout
+                namespace: default
+              spec:
+                template:
+                  spec:
+                    containers:
+                      - name: rollouts-demo
+                        image: argoproj/rollouts-demo:green
+
+    - name: assert-both-header-routes
+      description: Both managed header routes are present.
+      try:
+        - assert:
+            timeout: 2m
+            file: assertions/httproute-both-header-routes.yaml
+
+    - name: assert-one-header-route
+      description: canary-route1 is gone and canary-route2 is still present.
+      try:
+        - assert:
+            timeout: 1m
+            file: assertions/httproute-one-header-route.yaml
+
+    - name: assert-rollout-healthy
+      description: Wait for the canary to complete (30s pause auto-expires).
+      try:
+        - assert:
+            timeout: 5m
+            file: assertions/rollout-healthy.yaml
+
+    - name: assert-cleanup
+      description: The remaining managed rule is removed and canary weight is reset to 0.
+      try:
+        - assert:
+            timeout: 60s
+            file: assertions/httproute-without-header-routes.yaml

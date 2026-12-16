@@ -1,0 +1,55 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: httproute-disable-one-header-rollout
+  namespace: default
+spec:
+  replicas: 2
+  strategy:
+    canary:
+      canaryService: httproute-disable-one-header-canary-service
+      stableService: httproute-disable-one-header-stable-service
+      trafficRouting:
+        managedRoutes:
+          - name: canary-route1
+          - name: canary-route2
+        plugins:
+          argoproj-labs/gatewayAPI:
+            httpRoutes:
+              - name: httproute-disable-one-header
+                useHeaderRoutes: true
+            namespace: default
+      steps:
+        - setWeight: 50
+        - setHeaderRoute:
+            name: canary-route1
+            match:
+              - headerName: X-QA
+                headerValue:
+                  exact: "true"
+        - setHeaderRoute:
+            name: canary-route2
+            match:
+              - headerName: X-Beta
+                headerValue:
+                  exact: "true"
+        - pause: {duration: 20s}
+        - setHeaderRoute:   # disables canary-route1 only
+            name: canary-route1
+        - pause: {duration: 30s}   # auto-promotes — no promote command needed in tests
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app: httproute-disable-one-header
+  template:
+    metadata:
+      labels:
+        app: httproute-disable-one-header
+    spec:
+      containers:
+        - name: rollouts-demo
+          image: argoproj/rollouts-demo:red
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
