@@ -13,6 +13,10 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/kubernetes/fake"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+	gwFake "sigs.k8s.io/gateway-api/pkg/client/clientset/versioned/fake"
+
+	"github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi/internal/utils"
+	"github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi/pkg/mocks"
 )
 
 func TestHandleExperimentUsesDefaultMaxTrafficWeightWhenUnset(t *testing.T) {
@@ -164,9 +168,9 @@ func TestHandleExperimentCleansUpBeforeCurrentExperimentIsCleared(t *testing.T) 
 	require.NoError(t, err)
 	require.Len(t, httpRoute.Spec.Rules[0].BackendRefs, 3)
 	assert.Equal(t, gatewayv1.ObjectName("stable-svc"), httpRoute.Spec.Rules[0].BackendRefs[0].Name)
-	assert.Equal(t, int32(100), *httpRoute.Spec.Rules[0].BackendRefs[0].Weight)
+	assert.Equal(t, int32(60), *httpRoute.Spec.Rules[0].BackendRefs[0].Weight)
 	assert.Equal(t, gatewayv1.ObjectName("canary-svc"), httpRoute.Spec.Rules[0].BackendRefs[1].Name)
-	assert.Equal(t, int32(0), *httpRoute.Spec.Rules[0].BackendRefs[1].Weight)
+	assert.Equal(t, int32(40), *httpRoute.Spec.Rules[0].BackendRefs[1].Weight)
 	assert.Equal(t, gatewayv1.ObjectName("unmanaged-svc"), httpRoute.Spec.Rules[0].BackendRefs[2].Name)
 }
 
@@ -538,4 +542,46 @@ func experimentService(name string, ports ...corev1.ServicePort) *corev1.Service
 
 func testLogger() *logrus.Entry {
 	return logrus.New().WithField("test", "experiment")
+}
+
+// TestSetWeightKeepsCanaryWeightWhenExperimentEnds covers the first SetWeight
+// call after an experiment step that follows a setWeight step. The controller
+// still asks for the canary weight of that earlier step, so removing the
+// experiment backends must not reset the canary to 0.
+func TestSetWeightKeepsCanaryWeightWhenExperimentEnds(t *testing.T) {
+	httpRoute := experimentHTTPRoute(
+		backendRef(mocks.StableServiceName, 70),
+		backendRef(mocks.CanaryServiceName, 20),
+		backendRef("exp-svc", 10),
+	)
+	httpRoute.Name = mocks.HTTPRouteName
+	httpRoute.Namespace = mocks.RolloutNamespace
+
+	rpcPluginImp := &RpcPlugin{
+		LogCtx:              utils.SetupLog("text"),
+		GatewayAPIClientset: gwFake.NewSimpleClientset(httpRoute),
+	}
+	rollout := newRollout(mocks.StableServiceName, mocks.CanaryServiceName, &GatewayAPITrafficRouting{
+		Namespace: mocks.RolloutNamespace,
+		HTTPRoute: mocks.HTTPRouteName,
+	})
+	// The experiment is finished: the controller no longer passes its
+	// destinations, but the status still lists the backend the plugin added.
+	rollout.Status.Canary.Weights = &v1alpha1.TrafficWeights{
+		Canary:     v1alpha1.WeightDestination{ServiceName: mocks.CanaryServiceName, Weight: 20},
+		Stable:     v1alpha1.WeightDestination{ServiceName: mocks.StableServiceName, Weight: 70},
+		Additional: []v1alpha1.WeightDestination{{ServiceName: "exp-svc", Weight: 10}},
+	}
+
+	rpcErr := rpcPluginImp.SetWeight(rollout, 20, []v1alpha1.WeightDestination{})
+	require.Empty(t, rpcErr.Error())
+
+	updated, err := rpcPluginImp.GatewayAPIClientset.GatewayV1().HTTPRoutes(mocks.RolloutNamespace).Get(context.Background(), mocks.HTTPRouteName, metav1.GetOptions{})
+	require.NoError(t, err)
+	refs := updated.Spec.Rules[0].BackendRefs
+	require.Len(t, refs, 2, "the experiment backend must be removed")
+	assert.Equal(t, gatewayv1.ObjectName(mocks.StableServiceName), refs[0].Name)
+	assert.Equal(t, int32(80), *refs[0].Weight)
+	assert.Equal(t, gatewayv1.ObjectName(mocks.CanaryServiceName), refs[1].Name)
+	assert.Equal(t, int32(20), *refs[1].Weight)
 }
