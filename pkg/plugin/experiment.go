@@ -135,9 +135,21 @@ func removeExperimentBackends(logger *logrus.Entry, rollout *v1alpha1.Rollout, r
 	}
 	rule.BackendRefs = keptBackendRefs
 
-	setBackendWeight(rule, stableService, weightutil.MaxTrafficWeight(rollout))
-	setBackendWeight(rule, canaryService, 0)
+	// The canary keeps the weight SetWeight gave it, which is the weight of the
+	// last setWeight step and not always 0. Only the experiment's share goes back
+	// to stable.
+	setBackendWeight(rule, stableService, stableWeightAfterExperiment(rollout, rule, canaryService))
 	logger.Info("Experiment services removed from HTTPRoute")
+}
+
+// stableWeightAfterExperiment returns the traffic that is not sent to the canary.
+func stableWeightAfterExperiment(rollout *v1alpha1.Rollout, rule *HTTPRouteRule, canaryService string) int32 {
+	maxWeight := weightutil.MaxTrafficWeight(rollout)
+	canaryRef := findBackendRef(rule, canaryService)
+	if canaryRef == nil || canaryRef.Weight == nil {
+		return maxWeight
+	}
+	return max(maxWeight-*canaryRef.Weight, 0)
 }
 
 // hasOwnedBackend reports whether the rule still carries a backend the plugin

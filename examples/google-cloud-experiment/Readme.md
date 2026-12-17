@@ -29,7 +29,7 @@ During the experiment:
 - The canary service continues to receive 0% traffic
 - The experiment variants receive their specified weights ( 10% , 10%)
 
-After the experiment completes, traffic distribution returns to normal with stable receiving 100% until the next step begins.
+After the experiment completes, the experiment services are removed and their traffic goes back to the stable service. The canary keeps the weight of the last `setWeight` step, which is 0% in this example, so stable receives 100% until the next step begins.
 
 ### Sample Manifest
 
